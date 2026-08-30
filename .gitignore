@@ -1,0 +1,45 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# local env files (copy of template lives at .env.example)
+.env
+.env.*
+!.env.example
+
+# database + runtime data
+/data
+/generated
+/resumes
+/uploads
+*.sqlite
+*.sqlite-journal
+*.db
+
+# local logs and runtime temp output
+*.log
+/tmp
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts

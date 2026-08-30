@@ -1,0 +1,551 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// USER PROFILE
+// ============================================================
+
+model UserProfile {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Personal
+  fullName   String?
+  email      String?
+  phone      String?
+  location   String?
+  linkedin   String?
+  github     String?
+  portfolio  String?
+  summary    String?
+
+  // Years of experience (decimal years, e.g. 3.5)
+  yearsExperience Float?
+
+  // Current company / job title
+  currentCompany  String?
+  currentTitle    String?
+
+  // Legal / work authorization (used only for fields; never auto-answered blindly)
+  workAuthorization String?
+  sponsorship       Boolean?
+  noticePeriod      String?
+  expectedSalary    String?
+  relocation        Boolean?
+
+  // --- Job search preferences ---
+  targetRoles       String? // JSON array
+  preferredTech     String? // JSON array
+  preferredLocations String? // JSON array
+  workModes         String? // JSON array: Remote / Hybrid / On-site
+  minSalary         Int?
+  maxSalary         Int?
+  salaryCurrency    String? @default("INR")
+  experienceLevel   String?
+  preferredCompanies String? // JSON array
+  excludeCompanies  String? // JSON array
+  jobPortals        String? // JSON array
+  applicationFrequencyLimit Int?
+
+  // Form-answer map: json object mapping field name -> value for application forms
+  formAnswerMap String?
+
+  // Preferred HQ countries of target employers (eligibility is decided at the
+  // job level; this is only a convenience filter, never a rejection reason).
+  preferredCompanyCountries String? // JSON array
+
+  userSkills UserSkill[]
+
+  // Local PIN hash (optional) — salted+hashed, never stored in plaintext.
+  pinHash  String?
+  pinSalt  String?
+
+  // Master resume reference
+  masterResumeId String? @unique
+  masterResume   Resume? @relation("MasterResume", fields: [masterResumeId], references: [id])
+}
+
+// ============================================================
+// RESUME (master) + VERSIONS
+// ============================================================
+
+model Resume {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Where the original file is stored
+  originalFileName String
+  storedFilePath   String
+  fileType         String // pdf | docx | txt
+  contentHash      String @unique
+
+  // Parsed structured data (JSON)
+  parsedData String?
+
+  // The profile this resume belongs to
+  profile UserProfile? @relation("MasterResume")
+
+  versions ResumeVersion[]
+}
+
+model ResumeVersion {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  resumeId String
+  resume   Resume @relation(fields: [resumeId], references: [id])
+
+  jobId String?
+  job   Job?  @relation(fields: [jobId], references: [id])
+
+  applicationId String? @unique
+  application   Application? @relation(fields: [applicationId], references: [id])
+
+  filePath     String
+  fileType     String // pdf | docx | txt
+  contentHash  String
+  changesSummary String? // JSON: list of {original, tailored, reason}
+  tailoredData String?   // JSON: the structured tailored resume
+  versionLabel String    // e.g. "v1"
+}
+
+// ============================================================
+// JOB
+// ============================================================
+
+model Job {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  source       String // LinkedIn, Naukri, Manual, etc.
+  sourceJobId  String?
+  jobUrl       String?
+  company      String
+  companyUrl   String?
+  role         String
+  location     String?
+  workMode     String? // Remote / Hybrid / On-site
+  salaryMin    Int?
+  salaryMax    Int?
+  salaryCurrency String? @default("INR")
+  experienceRequired String?
+  datePosted   DateTime?
+  dateDiscovered DateTime @default(now())
+
+  jobDescriptionRaw     String
+  jobDescriptionSummary String?
+
+  status String @default("DISCOVERED")
+
+  // Analysis
+  analysis JobAnalysis?
+
+  // Dedup index
+  contentHash String? @unique
+
+  // Incremental discovery bookkeeping (Job Scout).
+  // lastClassification: NEW | EXISTING | UPDATED | CLOSED
+  firstSeenAt        DateTime @default(now())
+  lastSeenAt         DateTime @default(now())
+  lastCheckedAt      DateTime?
+  lastClassification String?
+  closedAt           DateTime?
+
+  skills                JobSkill[]
+  versions              ResumeVersion[]
+  applications          Application[]
+  scoutRecommendations  JobScoutRecommendation[]
+
+  @@index([source])
+  @@index([company])
+  @@index([status])
+  @@index([source, sourceJobId])
+  @@index([company, role, location])
+}
+
+model JobSkill {
+  id        String @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  jobId String
+  job   Job @relation(fields: [jobId], references: [id])
+
+  skill     String
+  kind      String // REQUIRED | PREFERRED | PRESENT (in resume)
+  category  String? // programming, framework, database, cloud, devops, tool, soft, other
+  important Boolean? @default(false)
+
+  @@index([jobId])
+  @@index([skill])
+}
+
+model JobAnalysis {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jobId String @unique
+  job   Job @relation(fields: [jobId], references: [id])
+
+  summary          String
+  responsibilities String // JSON array
+  requiredSkills   String // JSON array
+  preferredSkills  String // JSON array
+  keywords         String // JSON array
+  atsKeywords      String // JSON array
+  educationReq     String?
+  experienceReq    String?
+
+  // Location / eligibility extraction (never inferred; "Unknown" where lacking).
+  jobLocation         String? // job location text as extracted
+  workMode            String? // REMOTE | HYBRID | ON_SITE | UNKNOWN
+  allowedCountries    String? // JSON array
+  allowedRegions      String? // JSON array: WORLDWIDE | EMEA | EUROPE | APAC | US | ...
+  workAuthorization   String? // JSON array
+  countryRestrictedTo String?
+  visaRequired        Boolean?
+  relocationRequired  Boolean?
+  indiaAllowed        Boolean?
+  worldwideRemote     Boolean?
+  remoteAllowed       Boolean?
+  // Deterministic classification computed at analysis time.
+  locationEligibility String  @default("UNKNOWN") // ELIGIBLE | POSSIBLY_ELIGIBLE | NOT_ELIGIBLE | UNKNOWN
+  eligibilityReason   String?
+
+  // Additional parsed requirements (JSON) for other categories
+  programmingLanguages String?
+  frameworks           String?
+  databases            String?
+  cloud                String?
+  devops               String?
+  testing              String?
+  systemDesign         String?
+  softSkills           String?
+
+  // Matching result (JSON). Stored alongside analysis for lookup convenience.
+  matchResult String?
+
+  // Analysis cache key (Job Scout): hash of the analysis input (job description,
+  // role, company, location, work mode). When it equals the job's current input
+  // hash, the analysis is reused and Ollama is not called again. The explicit
+  // manual Re-analyze endpoint always bypasses this cache.
+  analyzedContentHash String?
+
+  rawResponse String? // the full structured output without personal data
+}
+
+// ============================================================
+// SKILLS
+// ============================================================
+
+model Skill {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  category  String?
+  createdAt DateTime @default(now())
+}
+
+model UserSkill {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  profileId String
+  profile   UserProfile @relation(fields: [profileId], references: [id])
+
+  skill      String
+  category   String?
+  level      String // Strong | Medium | Weak | Missing
+  source     String // resume | self-report
+
+  @@unique([profileId, skill])
+  @@index([skill])
+}
+
+model SkillGap {
+  id        String   @id @default(cuid())
+  updatedAt DateTime @updatedAt
+
+  skill        String
+  demandCount  Int
+  demandLevel  String // High | Medium | Low
+  yourLevel    String // Strong | Medium | Weak | Missing
+  whyItMatters String?
+  learningPath String? // JSON
+  suggestedProjects String?
+  interviewQuestions String? // JSON
+
+  // Market skill intelligence (Job Scout): aggregated across relevant jobs only.
+  frequency         Float? // share (0-1) of relevant jobs listing this skill
+  matchingJobCount  Int?   // relevant jobs where the skill is a match/partial
+  missingJobCount   Int?   // relevant jobs where the skill is required but missing
+  important         Boolean? // required in a large share of relevant jobs
+
+  @@unique([skill])
+  @@index([skill])
+}
+
+// ============================================================
+// PORTAL (automation level per source)
+// ============================================================
+
+model Portal {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  baseUrl   String?
+
+  // Company/registry fields. `name` holds the company name for company sources.
+  company String?
+  type    String? // INDIA_PRODUCT | INTERNATIONAL_PRODUCT | REMOTE_FIRST | COMPANY_CAREERS | AGGREGATOR | MANUAL
+  country String? // company HQ country (informational only; never used for eligibility)
+
+  // Registry runtime state (DB is the source of truth; config files only seed).
+  enabled             Boolean  @default(false)
+  verified            Boolean  @default(false)
+  discoveryMethod     String   @default("MANUAL")
+  // MANUAL | PUBLIC_PAGE | OFFICIAL_API | GREENHOUSE | LEVER | ASSISTED_BROWSER
+  // (legacy FEED / API are treated as OFFICIAL_API)
+  allowedAutomationLevel String @default("L4")    // L1-L6 ceiling
+  targetRoles         String? // JSON array
+
+  // Source health (discovery bookkeeping; never hammers failing sources).
+  lastCheckedAt         DateTime?
+  lastSuccessfulCheckAt DateTime?
+  lastError             String?
+  jobsFoundLastRun      Int      @default(0)
+  newJobsLastRun        Int      @default(0) // NEW + UPDATED jobs from the last successful scan
+  consecutiveFailures   Int      @default(0)
+  autoDisabledUntil     DateTime?
+
+  automationLevel String @default("ASSISTED") // FULL | ASSISTED | MANUAL
+  requiresAuth Boolean @default(false)
+  hasApi      Boolean @default(false)
+  notes       String?
+
+  @@index([enabled])
+}
+
+// ============================================================
+// APPLICATION
+// ============================================================
+
+// Status constants (kept in code and validated): 
+// DISCOVERED ANALYZING MATCHED RESUME_READY REVIEW_REQUIRED
+// READY_TO_APPLY APPLYING APPLIED REJECTED INTERVIEW OFFER WITHDRAWN SKIPPED
+model Application {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  status String @default("DISCOVERED")
+
+  jobId String
+  job   Job @relation(fields: [jobId], references: [id])
+
+  dateApplied DateTime?
+  portal      String?
+
+  // Derived quick-access snapshot fields
+  matchScore Int?
+
+  answers      ApplicationAnswer[]
+  documents    ApplicationDocument[]
+  events       ApplicationEvent[]
+  resumeVersion ResumeVersion?
+  interviewPrep InterviewPrep?
+
+  @@index([status])
+  @@index([jobId])
+  @@index([portal])
+  @@index([createdAt])
+}
+
+model ApplicationAnswer {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+
+  fieldName   String
+  fieldType   String // field | question
+  proposedValue String?
+  confidence  Float?
+  source      String? // which part of profile/resume it came from
+  status      String @default("PENDING") // PENDING | APPROVED | EDITED | UNKNOWN
+  approvedValue String?
+  isApproved  Boolean @default(false)
+
+  @@index([applicationId])
+}
+
+model ApplicationDocument {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+
+  kind      String // RESUME | COVER_LETTER | OTHER
+  filePath  String
+  fileType  String
+  contentHash String
+  notes     String?
+
+  @@index([applicationId])
+}
+
+model ApplicationEvent {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id])
+
+  type   String // DISCOVERED | ANALYZED | MATCHED | RESUME_READY | APPROVED |
+                 // SUBMITTED | REJECTED | INTERVIEW | OFFER | WITHDRAWN | NOTE | etc.
+  message String
+  meta    String?
+
+  @@index([applicationId])
+  @@index([createdAt])
+}
+
+// ============================================================
+// INTERVIEW PREP
+// ============================================================
+
+model InterviewPrep {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  applicationId String @unique
+  application   Application @relation(fields: [applicationId], references: [id])
+
+  questions String // JSON array of {question, whyAsked, expectation, myExperience, answerStructure}
+  notes     String?
+}
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+model Notification {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  title    String
+  message  String
+  type     String // INFO | WARNING | SUCCESS | IMPORTANT
+  read     Boolean @default(false)
+
+  @@index([createdAt])
+  @@index([read])
+}
+
+// ============================================================
+// JOB SCOUT (Career Intelligence) — local-first scheduled discovery.
+// ============================================================
+
+// Singleton Scout configuration (fixed row id = "scout").
+model ScoutSettings {
+  id               String   @id // fixed value "scout"
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  enabled          Boolean  @default(false) // scheduling is opt-in; defaults OFF
+  cadenceMinutes   Int      @default(1440)  // e.g. once a day
+  nextRunAt        DateTime?
+  lastRunAt        DateTime?
+  mode             String   @default("all") // all | high_priority | selected
+  maxAnalysesPerRun Int     @default(10)    // hard Ollama budget; respect it
+
+  // Cross-process run lock (prevents duplicate simultaneous runs via CLI /
+  // API / in-process ticker).
+  runLockAt        DateTime?
+  runLockId        String?
+}
+
+// One audit record per Scout run.
+model ScoutRun {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+
+  mode         String   // all | high_priority | selected
+  sourceIds    String?  // JSON array when mode = selected
+  startedAt    DateTime @default(now())
+  finishedAt   DateTime?
+  status       String   @default("running") // running | completed | failed
+  summaryJson  String?
+  perSourceJson String?
+
+  report ScoutReport?
+}
+
+// One persisted daily report snapshot per run (history is preserved).
+model ScoutReport {
+  id              String   @id @default(cuid())
+  runId           String   @unique
+  run             ScoutRun @relation(fields: [runId], references: [id])
+  generatedAt     DateTime @default(now())
+  periodLabel     String   // e.g. "JOB SCOUT — 30 AUG 2026"
+  summaryJson     String
+  opportunitiesJson String
+  topGapsJson     String
+}
+
+// Per-job recommendation, cacheable by (jobContentHash, profileFingerprint).
+// NOT jobId-unique by design: job content or profile/preferences changes create
+// a new/recomputed row, while historical ScoutReport snapshots stay stable.
+model JobScoutRecommendation {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jobId String
+  job   Job @relation(fields: [jobId], references: [id])
+
+  overallScore    Int?
+  recommendation  String // STRONGLY_RECOMMENDED | RECOMMENDED | CONSIDER | NOT_RECOMMENDED
+
+  whyThisJobMatches  String // JSON array
+  strengths          String // JSON array
+  missingSkills      String // JSON array
+  partialMatches     String // JSON array
+  importantRequirements String // JSON array
+  potentialConcerns  String // JSON array
+
+  aiGenerated        Boolean @default(false)
+  jobContentHash     String?
+  profileFingerprint String @default("base")
+
+  @@unique([jobId, profileFingerprint])
+  @@index([jobId])
+}
+
+// Records which job row ids a source produced on a given scan and whether the
+// scan retrieved the COMPLETE listing. CLOSED classification is only allowed
+// when BOTH the previous and the current scan for that source were full.
+model SourceScanLog {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  sourceId   String
+  sourceName String
+  runId      String?
+  fullListing Boolean @default(false)
+  jobIds     String // JSON array of Job row ids seen in this scan
+
+  @@index([sourceId])
+  @@index([createdAt])
+}
